@@ -1,0 +1,54 @@
+/* Fork: two anchors for the eye, so the UI does not wash out at a glance.
+   1. --signal marks "new": unread rows (bar + dot) and sidebar unread counts.
+      Blue in cold themes, burnt orange in warm ones — never violet (AI's).
+   2. Ink bar (--text) marks where you are: the selected row and folder. */
+
+:root {
+  --signal: #1f6feb;
+  --signal-soft: rgba(31, 111, 235, 0.1);
+  --on-signal: #ffffff;
+}
+:root[data-theme="cold-dark"] {
+  --signal: #5b9cff;
+  --signal-soft: rgba(91, 156, 255, 0.14);
+  --on-signal: #0d0d10;
+}
+:root[data-theme="warm-light"] {
+  --signal: #c4501a;
+  --signal-soft: rgba(196, 80, 26, 0.1);
+  --on-signal: #ffffff;
+}
+:root[data-theme="warm-dark"] {
+  --signal: #f08a4b;
+  --signal-soft: rgba(240, 138, 75, 0.14);
+  --on-signal: #14110d;
+}
+
+/* message list ------------------------------------------------------------ */
+.row-wrap.unread .row {
+  box-shadow: inset 3px 0 0 var(--signal);
+}
+.row-wrap .unread-dot {
+  background: var(--signal) !important;
+}
+.row-wrap.selected .row {
+  box-shadow: inset 3px 0 0 var(--text);
+}
+
+/* sidebar ------------------------------------------------------------------ */
+.sidebar:not(.collapsed) .item .count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-weight: 600;
+  text-align: center;
+}
+.sidebar:not(.collapsed) .item.selected {
+  box-shadow: inset 3px 0 0 var(--text);
+}
+.sidebar:not(.collapsed) .item.selected .count {
+  background: var(--signal);
+  color: var(--on-signal);
+}

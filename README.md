@@ -60,11 +60,11 @@ Upstream Skim brings its own AI: you paste an API key and Skim calls the model i
 - Runs in the Skim process (tray, autostart), so there is one database writer and nothing else to start.
 - Mail text is passed to the model marked as untrusted data, to guard against prompt injection.
 
-**Tools (26)**
+**Tools (27)**
 
 | Area | Tools |
 |---|---|
-| Read | `list_accounts`, `list_folders`, `list_threads`, `get_thread`, `get_message`, `search` |
+| Read | `list_accounts`, `list_folders`, `list_threads`, `get_thread`, `get_message`, `search`, `save_attachment` (export a file, scanned with Microsoft Defender) |
 | Sort | `mark_read`, `set_starred`, `archive`, `delete`, `move_messages`, `rename_folder`, `report_spam`, `unsubscribe` |
 | Routine | `triage`, `add_rule`, `list_rules`, `delete_rule`, `apply_rules` |
 | Write | `create_draft`, `update_draft`, `get_draft`, `send_draft` |
@@ -77,7 +77,12 @@ Upstream Skim brings its own AI: you paste an API key and Skim calls the model i
 
 **Rules and blocklist** ([`mcp/rules.rs`](src-tauri/src/mcp/rules.rs)). Upstream deliberately has none. In the fork, rules match on sender, domain, recipient alias, subject or "I replied in this thread", with priorities and `a|b` alternatives. New inbox mail is filed as it arrives.
 
-**UI.** Hover quick actions on every mail row: mark read, spam, delete ([`MessageRow.svelte`](src/components/MessageRow.svelte)).
+**Attachments for agents.** `save_attachment` copies an attachment to a folder and scans it with Microsoft Defender before handing out the path, size and sha256. A flagged file is deleted and reported. If Defender can't scan, nothing is exported. This lets an agent move invoices and documents from mail into e.g. Paperless.
+
+**UI**
+- Hover quick actions on every mail row: star, spam, delete ([`MessageRow.svelte`](src/components/MessageRow.svelte)).
+- Double-click a mail to open it in its own window ([`ReadRoot.svelte`](src/ReadRoot.svelte)).
+- Two visual anchors ([`styles/fork.css`](src/styles/fork.css)): a signal color for unread mail and counts (blue in cold themes, orange in warm ones, never AI violet), and an ink bar on the selected mail and folder.
 
 **Upstream updater off.** Fork builds never offer upstream releases, which would replace the MCP build.
 

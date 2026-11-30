@@ -566,6 +566,22 @@ export const mail = {
   },
   retryLoad,
 
+  /** Fork: pop-out reader window. Pins one folder + thread without the list
+   *  UI's boot (which would auto-select the inbox and drop the thread). The
+   *  window shows every mailbox's identity, like the unified view. */
+  async openStandalone(folderId: number, threadId: number) {
+    const settings = await api.getSettings();
+    state.groupThreads = settings.group_threads !== "off";
+    state.accounts = await api.listAccounts();
+    state.activeAccountId = state.accounts.length > 1 ? UNIFIED : (state.accounts[0]?.id ?? null);
+    if (folderId < 0) state.folders = await api.listUnifiedFolders();
+    state.selectedFolderId = folderId;
+    state.threads = await fetchPage(folderId, 0, 200).catch(() => []);
+    state.selectedThreadId = threadId;
+    state.selectedMessageId = null;
+    state.booted = true;
+  },
+
   /** App start: find the accounts and begin listening. Returns as soon as the
    *  shell knows which mailboxes exist — that is all it needs to draw itself.
    *  Folders and the first page of mail are queries against a database the

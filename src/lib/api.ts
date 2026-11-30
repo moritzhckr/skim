@@ -148,6 +148,9 @@ export const api = {
   removeDraftAttachment: (attachmentId: number) =>
     invoke<void>("remove_draft_attachment", { attachmentId }),
   openComposeWindow: (draftId: number) => invoke<void>("open_compose_window", { draftId }),
+  /** Fork: pop-out reader window. */
+  openReadWindow: (folderId: number, threadId: number) =>
+    invoke<void>("fork_open_read_window", { folderId, threadId }),
   /** Open a cited email in the main window (from a popped-out AI chat, which
    *  has no mail UI of its own). Raises the main window too. */
   openThreadInMain: (folderId: number, threadId: number | null, messageId: number) =>

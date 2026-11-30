@@ -4,10 +4,12 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/fork.css";
 import { mount } from "svelte";
 import AiChatRoot from "./AiChatRoot.svelte";
 import App from "./App.svelte";
 import ComposeRoot from "./ComposeRoot.svelte";
+import ReadRoot from "./ReadRoot.svelte";
 import { reportError } from "./lib/api";
 
 // A windowed release build has no stderr and no devtools, so a script error or
@@ -31,12 +33,19 @@ document.addEventListener("contextmenu", (e) => {
 
 const composeMatch = window.location.hash.match(/^#\/compose\/(\d+)$/);
 const chatMatch = window.location.hash.match(/^#\/chat\/(\d+)$/);
+// Fork: pop-out reader (folder ids can be negative: unified virtual folders).
+const readMatch = window.location.hash.match(/^#\/read\/(-?\d+)\/(\d+)$/);
 
 const target = document.getElementById("app")!;
 const app = composeMatch
   ? mount(ComposeRoot, { target, props: { draftId: Number(composeMatch[1]) } })
   : chatMatch
     ? mount(AiChatRoot, { target, props: { sessionId: Number(chatMatch[1]) } })
-    : mount(App, { target });
+    : readMatch
+      ? mount(ReadRoot, {
+          target,
+          props: { folderId: Number(readMatch[1]), threadId: Number(readMatch[2]) },
+        })
+      : mount(App, { target });
 
 export default app;

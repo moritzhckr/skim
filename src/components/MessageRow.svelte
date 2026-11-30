@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "../lib/api";
   import { rowAct } from "../lib/bulk";
   import { getLocale, t } from "../lib/i18n/index.svelte";
   import { mail } from "../lib/stores/mail.svelte";
@@ -51,7 +52,14 @@
       <path d="M1.5 5.2l2.4 2.4L8.5 2.6" />
     </svg>
   </button>
-  <button class="row" onclick={() => onselect?.(thread.id)}>
+  <button
+    class="row"
+    onclick={() => onselect?.(thread.id)}
+    ondblclick={() => {
+      // Fork: double-click pops the thread out into its own window.
+      if (mail.selectedFolderId !== null) void api.openReadWindow(mail.selectedFolderId, thread.id);
+    }}
+  >
     <div class="line1">
       <span class="from">
         {#if !thread.isRead}<span class="unread-dot"></span>{/if}
@@ -164,6 +172,17 @@
   }
   :global(.selecting) .quick {
     display: none;
+  }
+  /* Text ends (with …) before the buttons instead of running underneath. */
+  .row-wrap:hover .subject,
+  .row-wrap:hover .snippet,
+  .row-wrap:focus-within .subject,
+  .row-wrap:focus-within .snippet {
+    padding-right: 96px;
+  }
+  :global(.selecting) .row-wrap .subject,
+  :global(.selecting) .row-wrap .snippet {
+    padding-right: 0;
   }
   .quick button {
     width: 26px;

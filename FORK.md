@@ -74,3 +74,7 @@ Claude Code ──HTTP (Streamable HTTP, Bearer)──▶ 127.0.0.1:<port>/mcp
 - `src-tauri/src/mail/sync.rs`: `crate::mcp::rules::on_new_inbox(...)` bei neuen Inbox-Mails
 - `src-tauri/Cargo.toml`: `rmcp`, `axum`; `tauri.conf.json`: `createUpdaterArtifacts: false`
 - `src/lib/stores/update.svelte.ts`, `src/lib/bulk.ts` (angehängt), `src/components/MessageRow.svelte`
+- `src/main.ts` (fork.css-Import, Route `#/read/<folder>/<thread>`), `src/lib/api.ts` (`openReadWindow`),
+  `src/lib/stores/mail.svelte.ts` (`openStandalone`), `src-tauri/capabilities/default.json` (`read-*`),
+  `src-tauri/src/lib.rs` (Command `mcp::window::fork_open_read_window`)
+- Neue Dateien: `src/ReadRoot.svelte`, `src/styles/fork.css`, `src-tauri/src/mcp/{window,attachments}.rs`

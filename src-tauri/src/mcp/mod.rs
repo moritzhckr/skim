@@ -11,7 +11,9 @@
 //!
 //! The token lives in Windows Credential Manager (`Skim` / [`TOKEN_KEY`]).
 
+pub mod attachments;
 pub mod rules;
+pub mod window;
 mod tools;
 
 use crate::db::queries::get_setting;

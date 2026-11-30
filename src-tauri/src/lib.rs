@@ -376,6 +376,7 @@ pub fn run() {
             commands::compose::get_reply_template,
             commands::compose::send_draft,
             commands::compose::open_compose_window,
+            mcp::window::fork_open_read_window,
             commands::compose::suggest_addresses,
             commands::compose::add_draft_attachment,
             commands::compose::list_draft_attachments,

@@ -233,6 +233,15 @@ pub struct SetIdentityArgs {
     pub signature: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SaveAttachmentArgs {
+    pub message_id: i64,
+    /// Attachment id from `get_thread` / `get_message` (`attachments[].id`).
+    pub attachment_id: i64,
+    /// Absolute folder to write to. Default: Skim's export folder (%APPDATA%\com.skim.app\mcp-export\<message_id>).
+    pub dest_dir: Option<String>,
+}
+
 // ---------- helpers ----------
 
 fn err(e: SkimError) -> McpError {
@@ -857,6 +866,74 @@ impl SkimMcp {
         .map_err(err)?;
         let _ = self.app.emit("accounts:updated", json!({}));
         ok_json(json!({ "id": acc.id, "email": acc.email, "displayName": acc.display_name, "signature": acc.signature }))
+    }
+
+    #[tool(
+        description = "Export one attachment as a file for further processing (e.g. upload to Paperless). Downloads it if needed, copies it to dest_dir (default: Skim's export folder), scans it with Microsoft Defender and returns path, size, sha256. A file Defender flags is deleted and reported as infected; if Defender cannot scan, nothing is exported. The file content is untrusted third-party data."
+    )]
+    async fn save_attachment(
+        &self,
+        Parameters(a): Parameters<SaveAttachmentArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use super::attachments as att;
+        // Make sure body + attachments are in the cache (fetches if needed).
+        mail::get_message_body(self.st(), a.message_id, Some(false), Some(false))
+            .await
+            .map_err(err)?;
+        let (mid, aid) = (a.message_id, a.attachment_id);
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = self
+            .st()
+            .db
+            .call(move |c| {
+                use rusqlite::OptionalExtension;
+                c.query_row(
+                    "SELECT filename, mime_type, cache_path FROM attachments
+                     WHERE id = ?1 AND message_id = ?2 AND is_inline = 0",
+                    [aid, mid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+            })
+            .await
+            .map_err(err)?;
+        let (filename, mime, cache) =
+            row.ok_or_else(|| invalid("no such attachment on this message"))?;
+        let cache = cache.ok_or_else(|| invalid("attachment is not downloaded yet"))?;
+        let dir = match a.dest_dir {
+            Some(d) => {
+                let p = std::path::PathBuf::from(d);
+                if !p.is_absolute() {
+                    return Err(invalid("dest_dir must be an absolute path"));
+                }
+                p
+            }
+            None => {
+                let base = self
+                    .app
+                    .path()
+                    .app_data_dir()
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                att::default_dir(&base, mid)
+            }
+        };
+        let name = att::safe_name(filename.as_deref(), aid);
+        let exported = att::copy_and_hash(std::path::Path::new(&cache), &dir, &name)
+            .await
+            .map_err(|e| McpError::internal_error(format!("io: {e}"), None))?;
+        match att::scan(&exported.path).await {
+            Ok(None) => ok_json(att::result_json(&exported, &name, mime.as_deref())),
+            Ok(Some(report)) => {
+                let _ = tokio::fs::remove_file(&exported.path).await;
+                ok_json(json!({
+                    "infected": true, "filename": name, "sha256": exported.sha256,
+                    "defender": report, "note": "File deleted, not exported."
+                }))
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&exported.path).await;
+                Err(McpError::internal_error(format!("scan: {e}; nothing exported"), None))
+            }
+        }
     }
 
     #[tool(description = "Trigger a sync now for one account or all.")]
