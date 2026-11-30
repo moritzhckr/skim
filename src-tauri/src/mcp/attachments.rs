@@ -78,11 +78,32 @@ pub async fn scan(path: &Path) -> Result<Option<String>, String> {
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("Defender did not start: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    match out.status.code() {
-        Some(0) => Ok(None),
-        Some(2) => Ok(Some(text.trim().chars().take(2000).collect())),
-        code => Err(format!("Defender scan failed (exit {code:?}): {}", text.trim())),
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    verdict(out.status.code(), &text)
+}
+
+/// MpCmdRun uses exit 2 both for "threat found" and for failures such as a
+/// missing file, so the exit code alone proves nothing: only its own summary
+/// line decides. Anything else is an error, never "clean".
+fn verdict(code: Option<i32>, text: &str) -> Result<Option<String>, String> {
+    let found = text
+        .lines()
+        .find_map(|l| {
+            let l = l.trim();
+            let rest = l.split(" found ").nth(1)?;
+            let n = rest.split_whitespace().next()?;
+            (rest.contains("threat")).then(|| n.to_string())
+        });
+    match (code, found.as_deref()) {
+        (Some(0), Some("no")) => Ok(None),
+        (Some(2), Some(n)) if n.parse::<u32>().is_ok_and(|n| n > 0) => {
+            Ok(Some(text.trim().chars().take(2000).collect()))
+        }
+        _ => Err(format!("Defender gave no clear verdict (exit {code:?}): {}", text.trim())),
     }
 }
 
@@ -99,7 +120,20 @@ pub fn result_json(e: &Exported, filename: &str, mime: Option<&str>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_name;
+    use super::{safe_name, verdict};
+
+    #[test]
+    fn only_defenders_own_summary_counts() {
+        let clean = "Scan starting...\nScan finished.\nScanning C:\\x.pdf found no threats.\n";
+        assert_eq!(verdict(Some(0), clean), Ok(None));
+        let hit = "Scan starting...\nScan finished.\nScanning C:\\x.com found 1 threats.\n";
+        assert!(matches!(verdict(Some(2), hit), Ok(Some(_))));
+        // Exit 2 also means "file missing" — that must be an error, not a threat or clean.
+        let missing = "CmdTool: Failed with hr = 0x80070002. Check MpCmdRun.log";
+        assert!(verdict(Some(2), missing).is_err());
+        // Exit 0 without the summary line is not proof of a clean file.
+        assert!(verdict(Some(0), "").is_err());
+    }
 
     #[test]
     fn names_cannot_escape_or_be_reserved() {
