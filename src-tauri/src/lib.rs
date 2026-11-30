@@ -4,6 +4,8 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod mail;
+/// Fork: local MCP server (see FORK.md).
+pub mod mcp;
 pub mod net;
 pub mod notify;
 pub mod secrets;
@@ -214,6 +216,7 @@ pub fn run() {
             notify::register_url_scheme();
             let db = db::Db::open(&data_dir.join("skim.db"))?;
             app.manage(AppState::new(db.clone(), data_dir.clone()));
+            mcp::start(app.handle());
 
             let locale = db
                 .with(|conn| db::queries::get_setting(conn, "locale"))

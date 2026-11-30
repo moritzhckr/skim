@@ -55,6 +55,9 @@ url = "2"
 sha2 = "0.11"
 getrandom = "0.3"
 ammonia = "4"
+# Fork: local MCP server (src/mcp). Streamable HTTP on 127.0.0.1 behind a bearer token.
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tauri-winrt-notification = "0.7"
 # `Win32_NetworkManagement_Dns`: DnsQuery_W for onboarding's MX probe. The system
 # resolver (and its cache) instead of a bundled stub resolver — nothing new to
