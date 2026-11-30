@@ -55,9 +55,22 @@ Claude Code ──HTTP (Streamable HTTP, Bearer)──▶ 127.0.0.1:<port>/mcp
 ## Stand
 
 - [x] Fork + Gitea (2026-11-30)
-- [ ] Rust-Toolchain, Build aus Quelle (`npm ci`, `npm run tauri build`)
-- [ ] `src-tauri/src/mcp/`: Server, Auth, Read-Tools
-- [ ] Mutations-Tools, Drafts, Sende-Richtlinie + Bestätigungsdialog
-- [ ] Settings-UI (an/aus, Port, Token kopieren, Richtlinie je Konto)
-- [ ] Eigener Installer, offizielle Skim-Installation ersetzen (Daten in `%APPDATA%\com.skim.app` bleiben)
-- [ ] Auto-Updater auf eigenen Kanal umbiegen oder abschalten (sonst überschreibt Upstream-Update den Fork)
+- [x] Rust-Toolchain (rustup, stable MSVC), Build: `npm ci`, `npm run tauri build -- --bundles nsis`
+      → `src-tauri/target/release/bundle/nsis/Skim_<ver>_x64-setup.exe` (erster Build ~17 min)
+- [x] `src-tauri/src/mcp/`: Server, Auth, Lese-, Sortier-, Entwurfs- und Sende-Tools (Richtlinie je Konto;
+      `confirm` = Skims Compose-Fenster öffnet sich, Nutzer drückt Senden)
+- [x] Routine-Tools (`mcp/rules.rs`): `triage`, `unsubscribe`, `report_spam`, Regeln/Sperrliste
+      (`add_rule`/`list_rules`/`delete_rule`/`apply_rules`), Tabelle `fork_rules` (eigene, keine Upstream-Migration);
+      neue Inbox-Mails laufen beim Eintreffen durch die Regeln (1 Zeile Hook in `mail/sync.rs`)
+- [x] UI: Hover-Schnellaktionen je Mailzeile (Markieren, Spam, Löschen) – `MessageRow.svelte`, `bulk.ts::rowAct`
+- [x] Upstream-Updater aus (`FORK_BUILD` in `src/lib/stores/update.svelte.ts`, `createUpdaterArtifacts: false`)
+- [ ] Offizielle Skim-Installation durch Fork ersetzen (gleiche `identifier` → Konten/Mails/Passwörter bleiben), vorher `skim.db` sichern
+- [ ] Settings-UI (an/aus, Port, Token kopieren, Richtlinie je Konto) – bis dahin per Setting `mcp_send_policy:<account_id>`
+- [ ] Eigener Update-Kanal (Gitea-Releases + eigener Signierschlüssel)
+
+### Eingriffe in Upstream-Dateien (bei Merges beachten)
+
+- `src-tauri/src/lib.rs`: `pub mod mcp;` + `mcp::start(app.handle());` in `setup`
+- `src-tauri/src/mail/sync.rs`: `crate::mcp::rules::on_new_inbox(...)` bei neuen Inbox-Mails
+- `src-tauri/Cargo.toml`: `rmcp`, `axum`; `tauri.conf.json`: `createUpdaterArtifacts: false`
+- `src/lib/stores/update.svelte.ts`, `src/lib/bulk.ts` (angehängt), `src/components/MessageRow.svelte`
