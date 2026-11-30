@@ -1,4 +1,7 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
+
+/** Fork: updates come from our own builds, not from nikserg/skim. */
+const FORK_BUILD = true;
 import { api } from "../api";
 
 /** Wall-clock gate between real checks against GitHub. The app lives in the
@@ -66,7 +69,8 @@ export const updater = {
     started = true;
     // Installed through a package manager: it owns the version, so never
     // check and never offer — the banner would install a duplicate copy.
-    if (settings.update_managed === "1") return;
+    // Fork (FORK.md): never offer upstream releases, they would replace the MCP build.
+    if (FORK_BUILD || settings.update_managed === "1") return;
     dismissed = settings.update_dismissed ?? "";
     lastCheck = Number(settings.update_last_check) || 0;
     const tick = () => {
