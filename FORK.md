@@ -1,10 +1,10 @@
 # Fork: Skim + MCP
 
-Privater Fork von [nikserg/skim](https://github.com/nikserg/skim) (MIT). Ziel: Claude Code (bzw. jeder
+Fork von [nikserg/skim](https://github.com/nikserg/skim) (MIT). Ziel: Claude Code (bzw. jeder
 MCP-Client) arbeitet **direkt** mit Skim (lesen, suchen, sortieren, Entwürfe, Senden, Konten anlegen),
 statt dass Skim selbst per API-Key eine KI aufruft.
 
-- Gitea: http://192.168.20.122:3000/mrtzhckr/skim (origin, privat)
+- Öffentlich: github.com/moritzhckr/skim (Fork); Arbeitskopie zusätzlich in einem privaten Gitea
 - Upstream: `upstream` = github.com/nikserg/skim (Push gesperrt). Updates: `git fetch upstream && git merge upstream/main`
 - Eigene Änderungen möglichst in neuen Dateien (`src-tauri/src/mcp/`), Eingriffe in Upstream-Code klein halten → Merges bleiben leicht.
 
