@@ -182,9 +182,14 @@ pub struct MessageIdArg {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleArgs {
-    /// from (exact address) | domain (sender domain incl. subdomains) | to (recipient contains, e.g. an alias like shop@mrtzhckr.de) | subject (contains). Case-insensitive.
+    /// from (exact address) | domain (sender domain incl. subdomains) | to (recipient contains, e.g. an alias like shop@mrtzhckr.de) | subject (contains) | replied (the user wrote in this thread; pattern ignored). Case-insensitive.
     pub field: String,
+    /// One value or alternatives separated by `|`, e.g. "contabo.de|all-inkl.com".
     pub pattern: String,
+    /// Extra condition: subject contains one of these (`|`-separated), e.g. "rechnung|invoice|receipt".
+    pub and_subject: Option<String>,
+    /// Lower runs first; first matching rule wins. Default: after existing rules (id*10).
+    pub priority: Option<i64>,
     /// move | junk (blacklist) | archive | delete | read
     pub action: String,
     /// For move: folder path, created on first use, e.g. "Rechnungen/Telekom".
@@ -208,6 +213,15 @@ pub struct ApplyRulesArgs {
     /// Only report what would happen (default false).
     #[serde(default)]
     pub dry_run: bool,
+    /// Folder roles to scan: inbox (default), trash, junk, archive. Outside the inbox only `move` rules act (rescue receipts/tickets).
+    pub scope: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenameFolderArgs {
+    pub folder_id: i64,
+    /// New full path, e.g. "mrtzhckr/Kunden/Metzger".
+    pub new_name: String,
 }
 
 // ---------- helpers ----------
@@ -733,24 +747,30 @@ impl SkimMcp {
         let dest = a.dest_folder.clone();
         let account = a.account_id.clone();
         let note = a.note.clone();
+        let priority = a.priority;
+        let and_subject = a.and_subject.clone();
         let id = self
             .st()
             .db
             .call(move |c| {
                 super::rules::insert(
                     c,
-                    account.as_deref(),
-                    &field,
-                    &pattern,
-                    &action,
-                    dest.as_deref(),
-                    note.as_deref(),
+                    &super::rules::NewRule {
+                        account_id: account.as_deref(),
+                        field: &field,
+                        pattern: &pattern,
+                        action: &action,
+                        dest: dest.as_deref(),
+                        note: note.as_deref(),
+                        priority,
+                        and_subject: and_subject.as_deref(),
+                    },
                 )
             })
             .await
             .map_err(err)?;
         let applied: Vec<super::rules::Applied> = if a.apply_now.unwrap_or(true) {
-            super::rules::apply(&self.app, None, a.account_id, false)
+            super::rules::apply(&self.app, None, a.account_id, vec!["inbox".into()], false)
                 .await
                 .map_err(err)?
         } else {
@@ -775,16 +795,31 @@ impl SkimMcp {
     }
 
     #[tool(
-        description = "Run all rules over the current inbox (or report only with dry_run). Returns per rule how many messages were filed where."
+        description = "Run all rules over mail in scope (default inbox; add trash/junk to rescue receipts and tickets), or report only with dry_run. Returns per rule, account and source folder how many messages go where."
     )]
     async fn apply_rules(
         &self,
         Parameters(a): Parameters<ApplyRulesArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let done = super::rules::apply(&self.app, None, a.account_id, a.dry_run)
+        let scope = a.scope.unwrap_or_else(|| vec!["inbox".into()]);
+        let done = super::rules::apply(&self.app, None, a.account_id, scope, a.dry_run)
             .await
             .map_err(err)?;
-        ok_json(json!({ "dryRun": a.dry_run, "applied": to_value(&done) }))
+        let total: usize = done.iter().map(|x| x.count).sum();
+        ok_json(json!({ "dryRun": a.dry_run, "total": total, "applied": to_value(&done) }))
+    }
+
+    #[tool(
+        description = "Rename/move a folder on the server (IMAP RENAME), e.g. \"Arbeit/Metzger\" → \"mrtzhckr/Kunden/Metzger\". Its mail moves with it."
+    )]
+    async fn rename_folder(
+        &self,
+        Parameters(a): Parameters<RenameFolderArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        mail::rename_folder(self.app.clone(), self.st(), a.folder_id, a.new_name)
+            .await
+            .map_err(err)?;
+        ok_json(json!({ "ok": true }))
     }
 
     #[tool(description = "Trigger a sync now for one account or all.")]

@@ -2,10 +2,14 @@
 //!
 //! Rules live in an own table (`fork_rules`, created on start — not an upstream
 //! migration, so upstream migration numbers never collide). A rule matches a
-//! message by sender, domain, recipient or subject and then moves it into a
-//! folder (created on first use), marks it junk, archives, deletes or marks it
-//! read. New inbox mail runs through the rules as it arrives; `apply` runs
-//! them over what is already there.
+//! message by sender, domain, recipient, subject or "the user replied in this
+//! thread", optionally narrowed by a subject condition, and then moves it into
+//! a folder (created on first use), marks it junk, archives, deletes or marks
+//! it read. Rules run in `priority` order; the first match wins.
+//!
+//! New inbox mail runs through the rules as it arrives; `apply` runs them over
+//! what is already there. Outside the inbox (trash, junk) only `move` rules
+//! apply — that is how receipts and tickets are rescued from the bin.
 
 use crate::commands::mail;
 use crate::db::Db;
@@ -13,11 +17,14 @@ use crate::error::{Result, SkimError};
 use crate::state::AppState;
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const FIELDS: &[&str] = &["from", "domain", "to", "subject"];
+pub const FIELDS: &[&str] = &["from", "domain", "to", "subject", "replied"];
 pub const ACTIONS: &[&str] = &["move", "junk", "archive", "delete", "read"];
+pub const SCOPES: &[&str] = &["inbox", "trash", "junk", "archive"];
+/// Messages per IMAP op: big moves go out in slices.
+const CHUNK: usize = 500;
 
 pub fn ensure_schema(db: &Db) -> Result<()> {
     db.with(|c| {
@@ -33,7 +40,21 @@ pub fn ensure_schema(db: &Db) -> Result<()> {
                hits        INTEGER NOT NULL DEFAULT 0,
                created_at  INTEGER NOT NULL
              );",
-        )
+        )?;
+        let cols: Vec<String> = c
+            .prepare("PRAGMA table_info(fork_rules)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !cols.iter().any(|c| c == "priority") {
+            c.execute_batch(
+                "ALTER TABLE fork_rules ADD COLUMN priority INTEGER;
+                 UPDATE fork_rules SET priority = id * 10 WHERE priority IS NULL;",
+            )?;
+        }
+        if !cols.iter().any(|c| c == "and_subject") {
+            c.execute_batch("ALTER TABLE fork_rules ADD COLUMN and_subject TEXT;")?;
+        }
+        Ok(())
     })
 }
 
@@ -44,17 +65,23 @@ pub struct Rule {
     /// `None` = every account.
     pub account_id: Option<String>,
     pub field: String,
+    /// Alternatives separated by `|`.
     pub pattern: String,
     pub action: String,
     pub dest_folder: Option<String>,
     pub note: Option<String>,
     pub hits: i64,
+    /// Lower runs first.
+    pub priority: i64,
+    /// Extra condition: subject contains one of these (`|`-separated).
+    pub and_subject: Option<String>,
 }
 
 pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rule>> {
     let mut st = c.prepare(
-        "SELECT id, account_id, field, pattern, action, dest_folder, note, hits
-           FROM fork_rules ORDER BY id",
+        "SELECT id, account_id, field, pattern, action, dest_folder, note, hits,
+                COALESCE(priority, id * 10), and_subject
+           FROM fork_rules ORDER BY COALESCE(priority, id * 10), id",
     )?;
     let rows = st.query_map([], |r| {
         Ok(Rule {
@@ -66,6 +93,8 @@ pub fn list(c: &Connection) -> rusqlite::Result<Vec<Rule>> {
             dest_folder: r.get(5)?,
             note: r.get(6)?,
             hits: r.get(7)?,
+            priority: r.get(8)?,
+            and_subject: r.get(9)?,
         })
     })?;
     rows.collect()
@@ -87,34 +116,54 @@ pub fn validate(field: &str, action: &str, dest: Option<&str>, pattern: &str) ->
     if action == "move" && dest.is_none_or(|d| d.trim().is_empty()) {
         return Err(SkimError::other("rules", "action move needs dest_folder"));
     }
-    if pattern.trim().is_empty() {
+    if field != "replied" && pattern.trim().is_empty() {
         return Err(SkimError::other("rules", "pattern is empty"));
     }
     Ok(())
 }
 
-pub fn insert(
-    c: &Connection,
-    account_id: Option<&str>,
-    field: &str,
-    pattern: &str,
-    action: &str,
-    dest: Option<&str>,
-    note: Option<&str>,
-) -> rusqlite::Result<i64> {
+pub struct NewRule<'a> {
+    pub account_id: Option<&'a str>,
+    pub field: &'a str,
+    pub pattern: &'a str,
+    pub action: &'a str,
+    pub dest: Option<&'a str>,
+    pub note: Option<&'a str>,
+    pub priority: Option<i64>,
+    pub and_subject: Option<&'a str>,
+}
+
+fn norm(p: &str) -> String {
+    p.split('|')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+pub fn insert(c: &Connection, r: &NewRule) -> rusqlite::Result<i64> {
     c.execute(
-        "INSERT INTO fork_rules (account_id, field, pattern, action, dest_folder, note, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s','now'))",
+        "INSERT INTO fork_rules (account_id, field, pattern, action, dest_folder, note, created_at, priority, and_subject)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s','now'), ?7, ?8)",
         params![
-            account_id,
-            field,
-            pattern.trim().to_lowercase(),
-            action,
-            dest.map(str::trim),
-            note
+            r.account_id,
+            r.field,
+            norm(r.pattern),
+            r.action,
+            r.dest.map(str::trim),
+            r.note,
+            r.priority,
+            r.and_subject.map(norm).filter(|s| !s.is_empty()),
         ],
     )?;
-    Ok(c.last_insert_rowid())
+    let id = c.last_insert_rowid();
+    if r.priority.is_none() {
+        c.execute(
+            "UPDATE fork_rules SET priority = id * 10 WHERE id = ?1",
+            [id],
+        )?;
+    }
+    Ok(id)
 }
 
 /// The bits of a message a rule looks at.
@@ -125,35 +174,67 @@ pub struct Candidate {
     pub from_addr: String,
     pub to_addrs: String,
     pub subject: String,
+    /// The user sent a message in this message's thread.
+    pub replied: bool,
+    /// Role of the folder it sits in (inbox, trash, junk, archive).
+    pub role: String,
 }
 
 pub fn matches(rule: &Rule, m: &Candidate) -> bool {
     if rule.account_id.as_ref().is_some_and(|a| *a != m.account_id) {
         return false;
     }
-    let p = rule.pattern.as_str();
     let from = m.from_addr.to_lowercase();
-    match rule.field.as_str() {
+    let to = m.to_addrs.to_lowercase();
+    let subject = m.subject.to_lowercase();
+    let hit = |p: &str| match rule.field.as_str() {
         "from" => from == p,
         "domain" => from.ends_with(&format!("@{p}")) || from.ends_with(&format!(".{p}")),
-        "to" => m.to_addrs.to_lowercase().contains(p),
-        "subject" => m.subject.to_lowercase().contains(p),
+        "to" => to.contains(p),
+        "subject" => subject.contains(p),
         _ => false,
-    }
+    };
+    let main = if rule.field == "replied" {
+        m.replied
+    } else {
+        rule.pattern.split('|').any(hit)
+    };
+    main && rule
+        .and_subject
+        .as_deref()
+        .is_none_or(|alts| alts.split('|').any(|a| subject.contains(a)))
 }
 
 fn candidates(
     c: &Connection,
     ids: Option<&[i64]>,
     account: Option<&str>,
+    scope: &[String],
 ) -> rusqlite::Result<Vec<Candidate>> {
-    // Rules only ever look at mail still sitting in an inbox: once filed, the
-    // user (or a rule) has decided, and re-filing it would fight them.
-    let mut sql = String::from(
-        "SELECT m.id, m.account_id, COALESCE(m.from_addr,''), COALESCE(m.to_addrs,'') || COALESCE(m.cc_addrs,''),
-                COALESCE(m.subject,'')
+    // Threads the user took part in: any message of theirs in a sent folder.
+    let replied: HashSet<i64> = c
+        .prepare(
+            "SELECT DISTINCT m.thread_id FROM messages m JOIN folders f ON f.id = m.folder_id
+              WHERE f.role = 'sent' AND m.thread_id IS NOT NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let roles: Vec<String> = scope
+        .iter()
+        .filter(|s| SCOPES.contains(&s.as_str()))
+        .map(|s| format!("'{s}'"))
+        .collect();
+    let mut sql = format!(
+        "SELECT m.id, m.account_id, COALESCE(m.from_addr,''),
+                COALESCE(m.to_addrs,'') || COALESCE(m.cc_addrs,''),
+                COALESCE(m.subject,''), m.thread_id, f.role
            FROM messages m JOIN folders f ON f.id = m.folder_id
-          WHERE f.role = 'inbox'",
+          WHERE f.role IN ({})",
+        if roles.is_empty() {
+            "'inbox'".to_string()
+        } else {
+            roles.join(",")
+        }
     );
     if let Some(ids) = ids {
         let list: Vec<String> = ids.iter().map(i64::to_string).collect();
@@ -161,12 +242,15 @@ fn candidates(
     }
     let mut st = c.prepare(&sql)?;
     let rows = st.query_map([], |r| {
+        let thread: Option<i64> = r.get(5)?;
         Ok(Candidate {
             id: r.get(0)?,
             account_id: r.get(1)?,
             from_addr: r.get(2)?,
             to_addrs: r.get(3)?,
             subject: r.get(4)?,
+            replied: thread.is_some_and(|t| replied.contains(&t)),
+            role: r.get(6)?,
         })
     })?;
     let mut out: Vec<Candidate> = rows.collect::<rusqlite::Result<_>>()?;
@@ -183,61 +267,72 @@ pub struct Applied {
     pub action: String,
     pub dest_folder: Option<String>,
     pub account_id: String,
+    /// Folder role the messages came from.
+    pub from_role: String,
     pub count: usize,
     pub sample_subjects: Vec<String>,
 }
 
-/// Run the rules over inbox mail (all of it, or `ids`). First matching rule
-/// wins. `dry_run` only reports.
+/// Run the rules over mail in `scope` (default inbox; all of it, or `ids`).
+/// First matching rule wins. Outside the inbox only `move` rules count, and a
+/// message whose first match is anything else stays where it is. `dry_run`
+/// only reports.
 pub async fn apply(
     app: &AppHandle,
     ids: Option<Vec<i64>>,
     account: Option<String>,
+    scope: Vec<String>,
     dry_run: bool,
 ) -> Result<Vec<Applied>> {
     let state = app.state::<AppState>();
     let (rules, msgs) = state
         .db
-        .call(move |c| Ok((list(c)?, candidates(c, ids.as_deref(), account.as_deref())?)))
+        .call(move |c| {
+            Ok((
+                list(c)?,
+                candidates(c, ids.as_deref(), account.as_deref(), &scope)?,
+            ))
+        })
         .await?;
     if rules.is_empty() {
         return Ok(vec![]);
     }
-    // (rule id, account) → messages; IMAP moves are per account.
-    let mut groups: BTreeMap<(i64, String), Vec<Candidate>> = BTreeMap::new();
+    // (priority, rule id, account, role) → messages; IMAP moves are per account.
+    let mut groups: BTreeMap<(i64, i64, String, String), Vec<Candidate>> = BTreeMap::new();
     for m in msgs {
-        if let Some(r) = rules.iter().find(|r| matches(r, &m)) {
-            groups
-                .entry((r.id, m.account_id.clone()))
-                .or_default()
-                .push(m);
+        let Some(r) = rules.iter().find(|r| matches(r, &m)) else {
+            continue;
+        };
+        if m.role != "inbox" && r.action != "move" {
+            continue;
         }
+        groups
+            .entry((r.priority, r.id, m.account_id.clone(), m.role.clone()))
+            .or_default()
+            .push(m);
     }
     let mut out = Vec::new();
-    for ((rule_id, account_id), ms) in groups {
+    for ((_, rule_id, account_id, role), ms) in groups {
         let rule = rules
             .iter()
             .find(|r| r.id == rule_id)
             .expect("grouped by existing rule");
         let ids: Vec<i64> = ms.iter().map(|m| m.id).collect();
         if !dry_run {
-            let st = app.state::<AppState>();
-            match rule.action.as_str() {
-                "move" => {
-                    mail::move_messages(
-                        app.clone(),
-                        st,
-                        ids.clone(),
-                        None,
-                        rule.dest_folder.clone(),
-                    )
-                    .await?
+            for chunk in ids.chunks(CHUNK) {
+                let chunk = chunk.to_vec();
+                let st = app.state::<AppState>();
+                match rule.action.as_str() {
+                    "move" => {
+                        mail::move_messages(app.clone(), st, chunk, None, rule.dest_folder.clone())
+                            .await?
+                    }
+                    "junk" => mail::report_spam(app.clone(), st, chunk).await?,
+                    "archive" => mail::archive_messages(app.clone(), st, chunk).await?,
+                    "delete" => mail::delete_messages(app.clone(), st, chunk).await?,
+                    "read" => mail::mark_read(app.clone(), st, chunk, true).await?,
+                    _ => {}
                 }
-                "junk" => mail::report_spam(app.clone(), st, ids.clone()).await?,
-                "archive" => mail::archive_messages(app.clone(), st, ids.clone()).await?,
-                "delete" => mail::delete_messages(app.clone(), st, ids.clone()).await?,
-                "read" => mail::mark_read(app.clone(), st, ids.clone(), true).await?,
-                _ => continue,
             }
             let n = ids.len() as i64;
             state
@@ -255,6 +350,7 @@ pub async fn apply(
             action: rule.action.clone(),
             dest_folder: rule.dest_folder.clone(),
             account_id,
+            from_role: role,
             count: ms.len(),
             sample_subjects: ms.iter().take(3).map(|m| m.subject.clone()).collect(),
         });
@@ -269,7 +365,7 @@ pub fn on_new_inbox(app: &AppHandle, ids: Vec<i64>) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        match apply(&app, Some(ids), None, false).await {
+        match apply(&app, Some(ids), None, vec!["inbox".into()], false).await {
             Ok(done) if !done.is_empty() => {
                 let n: usize = done.iter().map(|a| a.count).sum();
                 tracing::info!("rules: filed {n} new message(s)");
@@ -363,6 +459,8 @@ pub fn triage(
             from_addr: addr.clone(),
             to_addrs: String::new(),
             subject: latest_subject.clone().unwrap_or_default(),
+            replied,
+            role: "inbox".into(),
         };
         let rule_id = rules.iter().find(|r| matches(r, &cand)).map(|r| r.id);
         out.push(SenderRow {
@@ -397,6 +495,8 @@ mod tests {
             dest_folder: None,
             note: None,
             hits: 0,
+            priority: 10,
+            and_subject: None,
         }
     }
 
@@ -407,6 +507,8 @@ mod tests {
             from_addr: from.into(),
             to_addrs: to.into(),
             subject: subject.into(),
+            replied: false,
+            role: "inbox".into(),
         }
     }
 
@@ -429,10 +531,36 @@ mod tests {
     }
 
     #[test]
+    fn alternatives_and_subject_condition() {
+        let m = msg("rechnung@amazon.de", "", "Ihre Rechnung zu Bestellung 123");
+        let mut r = rule("domain", "ebay.de|amazon.de", None);
+        assert!(matches(&r, &m));
+        r.and_subject = Some("rechnung|invoice".into());
+        assert!(matches(&r, &m));
+        r.and_subject = Some("versand".into());
+        assert!(!matches(&r, &m));
+    }
+
+    #[test]
+    fn replied_threads() {
+        let mut m = msg("a@b.de", "", "Re: Angebot");
+        let r = rule("replied", "", None);
+        assert!(!matches(&r, &m));
+        m.replied = true;
+        assert!(matches(&r, &m));
+    }
+
+    #[test]
     fn validation() {
         assert!(validate("from", "move", Some("Rechnungen"), "x@y.de").is_ok());
         assert!(validate("from", "move", None, "x@y.de").is_err());
         assert!(validate("body", "junk", None, "x").is_err());
         assert!(validate("from", "junk", None, " ").is_err());
+        assert!(validate("replied", "move", Some("Privat/Unterhaltungen"), "").is_ok());
+    }
+
+    #[test]
+    fn pattern_normalised() {
+        assert_eq!(norm(" A.de | |B.com "), "a.de|b.com");
     }
 }
