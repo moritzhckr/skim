@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rowAct } from "../lib/bulk";
   import { getLocale, t } from "../lib/i18n/index.svelte";
   import { mail } from "../lib/stores/mail.svelte";
   import type { ThreadRow } from "../lib/types";
@@ -68,6 +69,18 @@
     </div>
     <div class="snippet">{thread.snippet}</div>
   </button>
+  <!-- Fork: quick actions on hover — flag, spam, delete — without opening the mail. -->
+  <div class="quick">
+    <button class:on={thread.isStarred} onclick={() => void rowAct(thread, "star")} title={thread.isStarred ? t("reading.unstar") : t("reading.star")} aria-label={thread.isStarred ? t("reading.unstar") : t("reading.star")}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill={thread.isStarred ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.2"><path d="M8 1.5l2 4.1 4.5.6-3.3 3.2.8 4.5L8 11.8l-4 2.1.8-4.5L1.5 6.2 6 5.6 8 1.5z" /></svg>
+    </button>
+    <button onclick={() => void rowAct(thread, "spam")} title={t("reading.spam")} aria-label={t("reading.spam")}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M5.4 1.8h5.2l3.6 3.6v5.2l-3.6 3.6H5.4L1.8 10.6V5.4L5.4 1.8z" /><path d="M8 4.6v4M8 11.1v.1" /></svg>
+    </button>
+    <button onclick={() => void rowAct(thread, "delete")} title={t("reading.delete")} aria-label={t("reading.delete")}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 4h10M6.5 4V2.5h3V4M4.5 4l.5 9.5h6l.5-9.5M6.7 6.5v5M9.3 6.5v5" /></svg>
+    </button>
+  </div>
 </div>
 
 <style>
@@ -130,7 +143,47 @@
     color: var(--surface);
   }
 
+  /* Fork: hover quick actions, bottom right over the snippet line. */
+  .quick {
+    position: absolute;
+    right: 10px;
+    bottom: 8px;
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--hover);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.08s;
+  }
+  .row-wrap:hover .quick,
+  .quick:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  :global(.selecting) .quick {
+    display: none;
+  }
+  .quick button {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    color: var(--text-dim, var(--text-faint));
+  }
+  .quick button:hover {
+    color: var(--text);
+    background: var(--surface);
+  }
+  .quick button.on {
+    color: var(--text);
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .quick,
     .row,
     .check {
       transition: none;

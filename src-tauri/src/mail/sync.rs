@@ -1377,6 +1377,11 @@ impl Engine {
                 .await?;
             changed |= !inserted.is_empty();
             if !inserted.is_empty() && is_inbox {
+                // Fork: filing rules (src/mcp/rules.rs) see new inbox mail first.
+                crate::mcp::rules::on_new_inbox(
+                    &self.app,
+                    inserted.iter().map(|(pk, _)| *pk).collect(),
+                );
                 // Only mail the server still holds unread is news. A message
                 // read on another device before this one ever saw it (a
                 // machine that was off all day, a laptop waking from sleep)

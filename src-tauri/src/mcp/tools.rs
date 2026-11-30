@@ -166,6 +166,50 @@ pub struct AddAccountArgs {
     pub smtp_security: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TriageArgs {
+    pub account_id: Option<String>,
+    /// Look back this many days (default 30).
+    pub days: Option<i64>,
+    /// Max senders (default 50, max 200).
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MessageIdArg {
+    pub message_id: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddRuleArgs {
+    /// from (exact address) | domain (sender domain incl. subdomains) | to (recipient contains, e.g. an alias like shop@mrtzhckr.de) | subject (contains). Case-insensitive.
+    pub field: String,
+    pub pattern: String,
+    /// move | junk (blacklist) | archive | delete | read
+    pub action: String,
+    /// For move: folder path, created on first use, e.g. "Rechnungen/Telekom".
+    pub dest_folder: Option<String>,
+    /// Limit to one account; omit for all accounts.
+    pub account_id: Option<String>,
+    /// Why this rule exists.
+    pub note: Option<String>,
+    /// Also apply it to mail already in the inbox now (default true).
+    pub apply_now: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RuleIdArg {
+    pub rule_id: i64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ApplyRulesArgs {
+    pub account_id: Option<String>,
+    /// Only report what would happen (default false).
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
 // ---------- helpers ----------
 
 fn err(e: SkimError) -> McpError {
@@ -602,6 +646,145 @@ impl SkimMcp {
             .await
             .map_err(err)?;
         ok_json(json!({ "id": acc.id, "email": acc.email, "sendPolicy": "confirm" }))
+    }
+
+    #[tool(
+        description = "Routine triage: inbox grouped by sender over the last N days, biggest first. Per sender: count, unread, newest subject, canUnsubscribe (newsletter), inJunk (already marked spam before), replied (user has written to them), ruleId (already handled by a rule), latestMessageId. Use it to propose: unsubscribe, blacklist (junk rule), filing rules, or keep."
+    )]
+    async fn triage(
+        &self,
+        Parameters(a): Parameters<TriageArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let days = a.days.unwrap_or(30).clamp(1, 3650);
+        let lim = a.limit.unwrap_or(50).clamp(1, MAX_LIMIT);
+        let account = a.account_id;
+        let rows = self
+            .st()
+            .db
+            .call(move |c| super::rules::triage(c, account.as_deref(), days, lim))
+            .await
+            .map_err(err)?;
+        let mut v = to_value(&rows);
+        if let Value::Array(items) = &mut v {
+            for it in items.iter_mut() {
+                if let Some(ts) = it.get("latest").and_then(Value::as_i64) {
+                    it["latest"] = Value::String(
+                        chrono::DateTime::from_timestamp(ts, 0)
+                            .map(|d| d.with_timezone(&chrono::Local).to_rfc3339())
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        ok_json(v)
+    }
+
+    #[tool(
+        description = "Unsubscribe from a mailing list using a message from it (RFC 8058 one-click POST, else unsubscribe mail, else returns the link to open). Returns which method was used."
+    )]
+    async fn unsubscribe(
+        &self,
+        Parameters(a): Parameters<MessageIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        let how = mail::unsubscribe(self.app.clone(), self.st(), a.message_id)
+            .await
+            .map_err(err)?;
+        ok_json(json!({ "result": how }))
+    }
+
+    #[tool(
+        description = "Mark messages as spam (moves them to the junk folder, trains the server filter where supported)."
+    )]
+    async fn report_spam(
+        &self,
+        Parameters(a): Parameters<MessageIds>,
+    ) -> Result<CallToolResult, McpError> {
+        mail::report_spam(self.app.clone(), self.st(), a.message_ids)
+            .await
+            .map_err(err)?;
+        ok_json(json!({ "ok": true }))
+    }
+
+    #[tool(
+        description = "List filing rules (incl. the spam blacklist = rules with action junk) with hit counts."
+    )]
+    async fn list_rules(&self) -> Result<CallToolResult, McpError> {
+        let rules = self
+            .st()
+            .db
+            .call(|c| super::rules::list(c))
+            .await
+            .map_err(err)?;
+        ok_json(to_value(&rules))
+    }
+
+    #[tool(
+        description = "Add a rule. New inbox mail runs through the rules as it arrives (first matching rule wins); by default the rule is also applied to the current inbox right away and the result returned. Blacklist a sender with action junk. Build a folder structure with move rules (folders are created on first use)."
+    )]
+    async fn add_rule(
+        &self,
+        Parameters(a): Parameters<AddRuleArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        super::rules::validate(&a.field, &a.action, a.dest_folder.as_deref(), &a.pattern)
+            .map_err(err)?;
+        let field = a.field.clone();
+        let pattern = a.pattern.clone();
+        let action = a.action.clone();
+        let dest = a.dest_folder.clone();
+        let account = a.account_id.clone();
+        let note = a.note.clone();
+        let id = self
+            .st()
+            .db
+            .call(move |c| {
+                super::rules::insert(
+                    c,
+                    account.as_deref(),
+                    &field,
+                    &pattern,
+                    &action,
+                    dest.as_deref(),
+                    note.as_deref(),
+                )
+            })
+            .await
+            .map_err(err)?;
+        let applied: Vec<super::rules::Applied> = if a.apply_now.unwrap_or(true) {
+            super::rules::apply(&self.app, None, a.account_id, false)
+                .await
+                .map_err(err)?
+        } else {
+            vec![]
+        };
+        ok_json(json!({ "ruleId": id, "applied": to_value(&applied) }))
+    }
+
+    #[tool(description = "Delete a rule.")]
+    async fn delete_rule(
+        &self,
+        Parameters(a): Parameters<RuleIdArg>,
+    ) -> Result<CallToolResult, McpError> {
+        let id = a.rule_id;
+        let n = self
+            .st()
+            .db
+            .call(move |c| c.execute("DELETE FROM fork_rules WHERE id = ?1", [id]))
+            .await
+            .map_err(err)?;
+        ok_json(json!({ "deleted": n }))
+    }
+
+    #[tool(
+        description = "Run all rules over the current inbox (or report only with dry_run). Returns per rule how many messages were filed where."
+    )]
+    async fn apply_rules(
+        &self,
+        Parameters(a): Parameters<ApplyRulesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let done = super::rules::apply(&self.app, None, a.account_id, a.dry_run)
+            .await
+            .map_err(err)?;
+        ok_json(json!({ "dryRun": a.dry_run, "applied": to_value(&done) }))
     }
 
     #[tool(description = "Trigger a sync now for one account or all.")]

@@ -11,6 +11,7 @@
 //!
 //! The token lives in Windows Credential Manager (`Skim` / [`TOKEN_KEY`]).
 
+pub mod rules;
 mod tools;
 
 use crate::db::queries::get_setting;
@@ -35,6 +36,9 @@ pub const TOKEN_KEY: &str = "mcp_token";
 /// a busy port or a missing credential store only logs.
 pub fn start(app: &AppHandle) {
     let db = app.state::<AppState>().db.clone();
+    if let Err(e) = rules::ensure_schema(&db) {
+        tracing::warn!("rules: schema: {e}");
+    }
     let setting = |key: &str| db.with(|c| get_setting(c, key)).ok().flatten();
     if setting("mcp_enabled").is_some_and(|v| v == "0") {
         tracing::info!("mcp: disabled");

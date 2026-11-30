@@ -63,3 +63,20 @@ export async function bulkMove(): Promise<void> {
   if (ids.length === 0) return;
   ui.openMove({ rowKeys: rows.map(rowKey), messageIds: ids });
 }
+
+/** Fork (FORK.md): one-click actions on a single row, from the hover buttons.
+ *  Same optimistic path as the selection bar, without touching the selection. */
+export async function rowAct(row: ThreadRow, action: "delete" | "spam" | "star"): Promise<void> {
+  const key = rowKey(row);
+  const ids = await messageIdsFor([row]);
+  if (ids.length === 0) return;
+  if (action === "star") {
+    const starred = !row.isStarred;
+    mail.patchRows([key], { isStarred: starred });
+    void api.setStarred(ids, starred);
+    return;
+  }
+  mail.removeRowsFromList([key]);
+  if (action === "delete") void api.deleteMessages(ids);
+  else void api.reportSpam(ids);
+}
