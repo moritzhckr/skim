@@ -14,7 +14,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const DEFAULT_LIMIT: i64 = 25;
 const MAX_LIMIT: i64 = 200;
@@ -224,6 +224,15 @@ pub struct RenameFolderArgs {
     pub new_name: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetIdentityArgs {
+    pub account_id: String,
+    /// Sender name on the From header. Omit to keep it, "" to clear it.
+    pub display_name: Option<String>,
+    /// Plain-text sign-off appended to new mail, replies and forwards from this account (Skim puts the "-- " delimiter above it). Omit to keep it, "" to remove it.
+    pub signature: Option<String>,
+}
+
 // ---------- helpers ----------
 
 fn err(e: SkimError) -> McpError {
@@ -355,7 +364,7 @@ impl SkimMcp {
             out.push(json!({
                 "id": a.id, "email": a.email, "displayName": a.display_name,
                 "provider": a.provider, "unreadInbox": unread.get(&a.id).copied().unwrap_or(0),
-                "sendPolicy": policy.as_str(),
+                "sendPolicy": policy.as_str(), "signature": a.signature,
             }));
         }
         ok_json(Value::Array(out))
@@ -820,6 +829,34 @@ impl SkimMcp {
             .await
             .map_err(err)?;
         ok_json(json!({ "ok": true }))
+    }
+
+    #[tool(
+        description = "Set an account's sender name and/or signature (same as Settings → name + signature). Fields left out stay as they are; an empty string clears. Applies to the next draft."
+    )]
+    async fn set_identity(
+        &self,
+        Parameters(a): Parameters<SetIdentityArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if a.display_name.is_none() && a.signature.is_none() {
+            return Err(invalid("give display_name and/or signature"));
+        }
+        let cur = accounts::list_accounts(self.st())
+            .await
+            .map_err(err)?
+            .into_iter()
+            .find(|x| x.id == a.account_id)
+            .ok_or_else(|| invalid("unknown account_id"))?;
+        let acc = accounts::update_account_identity(
+            self.st(),
+            a.account_id,
+            a.display_name.or(cur.display_name),
+            a.signature.or(cur.signature),
+        )
+        .await
+        .map_err(err)?;
+        let _ = self.app.emit("accounts:updated", json!({}));
+        ok_json(json!({ "id": acc.id, "email": acc.email, "displayName": acc.display_name, "signature": acc.signature }))
     }
 
     #[tool(description = "Trigger a sync now for one account or all.")]

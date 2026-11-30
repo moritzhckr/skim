@@ -60,7 +60,7 @@ Upstream Skim brings its own AI: you paste an API key and Skim calls the model i
 - Runs in the Skim process (tray, autostart), so there is one database writer and nothing else to start.
 - Mail text is passed to the model marked as untrusted data, to guard against prompt injection.
 
-**Tools (25)**
+**Tools (26)**
 
 | Area | Tools |
 |---|---|
@@ -68,7 +68,7 @@ Upstream Skim brings its own AI: you paste an API key and Skim calls the model i
 | Sort | `mark_read`, `set_starred`, `archive`, `delete`, `move_messages`, `rename_folder`, `report_spam`, `unsubscribe` |
 | Routine | `triage`, `add_rule`, `list_rules`, `delete_rule`, `apply_rules` |
 | Write | `create_draft`, `update_draft`, `get_draft`, `send_draft` |
-| Admin | `add_account`, `sync_now` |
+| Admin | `add_account`, `set_identity` (sender name + signature), `sync_now` |
 
 **Send policy per account.** The model never decides on its own whether mail goes out:
 - `drafts`: drafts only, sending is refused.
