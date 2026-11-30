@@ -516,13 +516,13 @@ mod tests {
     fn matching() {
         let m = msg(
             "News@Mail.Venice.ai",
-            r#"[{"addr":"spam@mrtzhckr.de"}]"#,
+            r#"[{"addr":"spam@example.com"}]"#,
             "50% off Yearly",
         );
         assert!(matches(&rule("from", "news@mail.venice.ai", None), &m));
         assert!(matches(&rule("domain", "venice.ai", None), &m));
         assert!(!matches(&rule("domain", "ice.ai", None), &m));
-        assert!(matches(&rule("to", "spam@mrtzhckr.de", None), &m));
+        assert!(matches(&rule("to", "spam@example.com", None), &m));
         assert!(matches(&rule("subject", "50% off", None), &m));
         assert!(!matches(
             &rule("from", "news@mail.venice.ai", Some("b")),

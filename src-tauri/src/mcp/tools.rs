@@ -182,7 +182,7 @@ pub struct MessageIdArg {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleArgs {
-    /// from (exact address) | domain (sender domain incl. subdomains) | to (recipient contains, e.g. an alias like shop@mrtzhckr.de) | subject (contains) | replied (the user wrote in this thread; pattern ignored). Case-insensitive.
+    /// from (exact address) | domain (sender domain incl. subdomains) | to (recipient contains, e.g. an alias like shop@example.com) | subject (contains) | replied (the user wrote in this thread; pattern ignored). Case-insensitive.
     pub field: String,
     /// One value or alternatives separated by `|`, e.g. "contabo.de|all-inkl.com".
     pub pattern: String,
@@ -220,7 +220,7 @@ pub struct ApplyRulesArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenameFolderArgs {
     pub folder_id: i64,
-    /// New full path, e.g. "mrtzhckr/Kunden/Metzger".
+    /// New full path, e.g. "Clients/Acme".
     pub new_name: String,
 }
 
@@ -810,7 +810,7 @@ impl SkimMcp {
     }
 
     #[tool(
-        description = "Rename/move a folder on the server (IMAP RENAME), e.g. \"Arbeit/Metzger\" → \"mrtzhckr/Kunden/Metzger\". Its mail moves with it."
+        description = "Rename/move a folder on the server (IMAP RENAME), e.g. \"Work/Acme\" → \"Clients/Acme\". Its mail moves with it."
     )]
     async fn rename_folder(
         &self,

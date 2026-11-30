@@ -2,7 +2,12 @@
 
 <img src="src-tauri/icons/128x128.png" alt="Skim logo" width="88">
 
-# Skim
+# Skim <sup><sub>+ MCP fork</sub></sup>
+
+> **🍴 This is a fork of [nikserg/skim](https://github.com/nikserg/skim)** by [moritzhckr](https://github.com/moritzhckr).
+> It adds a local **MCP server**, so Claude Code (or any MCP client) can work with the mailbox directly.
+> Everything the fork adds is listed under **[What this fork adds](#what-this-fork-adds)** and marked 🍴 below.
+> The rest of this README is upstream's text. Credit for Skim itself goes to its authors.
 
 **A free AI email client for Windows that doesn't suck _(that hard)_.**
 
@@ -41,6 +46,50 @@ Grab <code>Skim_x.y.z_x64-setup.exe</code> from the latest release</sub>
 <img src="docs/skim-light.jpg" alt="Skim — light theme" width="800">
 
 </div>
+
+---
+
+## What this fork adds
+
+🍴 **Everything in this section is the fork. It is not in upstream Skim.**
+
+Upstream Skim brings its own AI: you paste an API key and Skim calls the model itself. This fork turns that around. Skim runs a small **MCP server** inside the app, and your own agent (Claude Code, Claude Desktop, any MCP client) reads, sorts and drafts mail through it. The agent uses the same code paths as the UI. Every action goes through Skim's offline queue and shows up in the app at once.
+
+**MCP server** ([`src-tauri/src/mcp/`](src-tauri/src/mcp))
+- Streamable HTTP on `127.0.0.1` only, behind a random bearer token stored in Windows Credential Manager (`Skim / mcp_token`). It checks `Host`/`Origin` to block DNS rebinding.
+- Runs in the Skim process (tray, autostart), so there is one database writer and nothing else to start.
+- Mail text is passed to the model marked as untrusted data, to guard against prompt injection.
+
+**Tools (25)**
+
+| Area | Tools |
+|---|---|
+| Read | `list_accounts`, `list_folders`, `list_threads`, `get_thread`, `get_message`, `search` |
+| Sort | `mark_read`, `set_starred`, `archive`, `delete`, `move_messages`, `rename_folder`, `report_spam`, `unsubscribe` |
+| Routine | `triage`, `add_rule`, `list_rules`, `delete_rule`, `apply_rules` |
+| Write | `create_draft`, `update_draft`, `get_draft`, `send_draft` |
+| Admin | `add_account`, `sync_now` |
+
+**Send policy per account.** The model never decides on its own whether mail goes out:
+- `drafts`: drafts only, sending is refused.
+- `confirm` (default): Skim opens the draft in its compose window and **you** press Send.
+- `direct`: sends immediately. Only for mailboxes you explicitly allow.
+
+**Rules and blocklist** ([`mcp/rules.rs`](src-tauri/src/mcp/rules.rs)). Upstream deliberately has none. In the fork, rules match on sender, domain, recipient alias, subject or "I replied in this thread", with priorities and `a|b` alternatives. New inbox mail is filed as it arrives.
+
+**UI.** Hover quick actions on every mail row: mark read, spam, delete ([`MessageRow.svelte`](src/components/MessageRow.svelte)).
+
+**Upstream updater off.** Fork builds never offer upstream releases, which would replace the MCP build.
+
+**Connect Claude Code**
+
+```powershell
+claude mcp add --transport http skim http://127.0.0.1:47811/mcp --header "Authorization: Bearer <token from Credential Manager>"
+```
+
+**Build** as in [Building from source](#building-from-source). `npm run tauri build -- --bundles nsis` is enough, because the fork ships no updater artifacts. The fork uses the same app identifier as upstream, so installing it over an existing Skim keeps your accounts, mail and passwords. Back up `%APPDATA%\com.skim.app\skim.db` first anyway.
+
+Upstream files the fork touches, kept small so merges stay easy, are listed in [FORK.md](FORK.md) (German).
 
 ---
 
@@ -100,6 +149,8 @@ Your key, your bill: Skim talks to the provider's API directly and adds no marku
 - Passwords, OAuth tokens, and your API key live in Windows Credential Manager — never in the database, never in a config file
 
 ## Install
+
+> 🍴 **Fork:** the downloads and Scoop bucket below are upstream's official builds, without MCP. Build the fork from source (see [What this fork adds](#what-this-fork-adds)).
 
 Download the latest installer from **[Releases](https://github.com/nikserg/skim/releases)** — the `.exe` (NSIS) installs per-user without admin rights; an `.msi` is also published for managed environments.
 
@@ -246,6 +297,8 @@ npm run tauri build    # produce NSIS + MSI installers in src-tauri/target/relea
 English, Русский, Srpski, Français, Deutsch, Español, Italiano, Polski, 中文, 日本語, 한국어 — switchable at runtime, no restart. Translations live in [`src/lib/i18n/locales/`](src/lib/i18n/locales); fixes from native speakers are very welcome ([how to contribute](CONTRIBUTING.md#translations)).
 
 ## Deliberately not included
+
+> 🍴 **Fork:** rules and a blocklist exist here, driven by the MCP tools. See [What this fork adds](#what-this-fork-adds).
 
 Skim stays small on purpose: no calendar (invites still get an RSVP card and an add-to-calendar button), no contacts manager, no rules/filters, no snooze, no read receipts, no tracking pixels of its own. If you need everything, there are battleships; if you need speed, there's Skim.
 
